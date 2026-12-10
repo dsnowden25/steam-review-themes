@@ -1,8 +1,12 @@
 # Why Do Gamers Game? Themes in Steam Reviews, 2014–2026
 
-CS6140 Machine Learning mini project — Daymian Snowden, Khoury College, Northeastern University.
+CS6140 Machine Learning mini project
+Daymian Snowden
+Khoury College, Northeastern University
 
-This project asks which features make a PC game well or poorly received, using English Steam reviews written from 2014 to 2026. It finds the themes players write about, measures how each theme relates to positive or negative recommendations, and tracks how those relationships change over time. All results are associational, not causal.
+This project asks which features make a PC game well or poorly received, using English Steam reviews written from 2014 to 2026. 
+It finds the themes players write about, measures how each theme relates to positive or negative recommendations, and tracks how those relationships change over time.
+All results are associational! They are not causal.
 
 ## Research questions
 
@@ -14,7 +18,7 @@ This project asks which features make a PC game well or poorly received, using E
 
 | Step | File | What it does |
 |---|---|---|
-| 1 | `collect.py` | Pulls review text and game metadata from Steam and SteamSpy into `data/raw/` |
+| 1 | `collect.py` | Pulls review text and game metadata from Steam and SteamSpy into `data/raw/` (*May find additional sources*) |
 | 2 | `clean.py` | Filters, samples by release year and popularity tier, builds features, writes `data/processed/` |
 | 3 | `analyze.py` | Theme model (GMM/EM, k-means baseline), L2 logistic regression, Beta–Bernoulli rankings, figures |
 
@@ -24,7 +28,9 @@ This project asks which features make a PC game well or poorly received, using E
 - Game metadata: Steam store `appdetails`
 - User tags and owner estimates: SteamSpy
 
-Raw and processed data are not committed. Run `collect.py` to rebuild them.
+Raw and processed data are not committed. 
+
+Run `collect.py` to rebuild them.
 
 ## Setup (Windows, PowerShell)
 
