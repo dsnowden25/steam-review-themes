@@ -13,6 +13,8 @@ Steps (run in order, or `all`):
     python collect.py applist   # IStoreService/GetAppList: every game appid (~1 min)
     python collect.py summary   # Steam GetItems: all-time review count for every game, 100 per
                                 #   request - a cheap prefilter (~15-30 min)
+    python collect.py studio    # Steam GetItems: developers, publishers, franchises, release dates
+                                #   for every game (studio features; ~30 min)
     python collect.py counts    # English reviews inside the study window (hours; watch the ETA)
     python collect.py details   # appdetails, ~1.6 s each: big tiers in full, small tiers in random
                                 #   order until every release year has N games
@@ -96,6 +98,9 @@ CREATE TABLE IF NOT EXISTS spy_all (
     appid INTEGER PRIMARY KEY, positive INTEGER, negative INTEGER, owners TEXT);
 CREATE TABLE IF NOT EXISTS store_summary (
     appid INTEGER PRIMARY KEY, review_count INTEGER, found INTEGER, body TEXT);
+CREATE TABLE IF NOT EXISTS store_info (
+    appid INTEGER PRIMARY KEY, found INTEGER, developers TEXT, publishers TEXT,
+    franchises TEXT, steam_release_ts INTEGER, original_release_ts INTEGER);
 CREATE TABLE IF NOT EXISTS appdetails (
     appid INTEGER PRIMARY KEY, success INTEGER, body TEXT, fetched_at INTEGER);
 CREATE TABLE IF NOT EXISTS games (
@@ -473,6 +478,76 @@ def summary_pending(con):
                        "(SELECT appid FROM store_summary)").fetchone()[0]
 
 
+# ---------------------------------------------------------------- studio info
+def info_query(appids):
+    q = {"ids": [{"appid": a} for a in appids],
+         "context": {"language": "english", "country_code": "US", "steam_realm": 1},
+         "data_request": {"include_basic_info": True, "include_release": True}}
+    return {"input_json": json.dumps(q, separators=(",", ":"))}
+
+
+def _people(lst):
+    return json.dumps([{"name": x.get("name"), "id": x.get("creator_clan_account_id")}
+                       for x in (lst or []) if isinstance(x, dict)], ensure_ascii=False)
+
+
+def fetch_info(batch):
+    """Developers, publishers, franchises and release dates for up to ITEMS_PER_CALL apps."""
+    try:
+        data = get_json("items", GETITEMS, info_query(batch))
+    except RuntimeError as e:
+        tqdm.write(f"  studio: skipped a batch starting {batch[0]} ({e})")
+        return None
+    items = unwrap(data).get("store_items")
+    if items is None:
+        tqdm.write(f"  studio: no store_items for batch starting {batch[0]}")
+        return None
+    by_id = {it.get("appid", it.get("id")): it for it in items if isinstance(it, dict)}
+    rows = []
+    for a in batch:
+        it = by_id.get(a)
+        if it is None or it.get("success", 1) != 1:
+            rows.append((a, 0, None, None, None, None, None))
+            continue
+        bi = it.get("basic_info") or {}
+        rel = it.get("release") or {}
+        orig = rel.get("original_release_date") or rel.get("original_steam_release_date")
+        rows.append((a, 1, _people(bi.get("developers")), _people(bi.get("publishers")),
+                     json.dumps([f.get("name") for f in bi.get("franchises") or [] if isinstance(f, dict)],
+                                ensure_ascii=False),
+                     rel.get("steam_release_date"), orig))
+    return rows
+
+
+def step_studio(con, args):
+    """Studio info for every game on Steam (needed to count a publisher's titles and a
+    developer's earlier releases, which our ~2k appdetails pages can't give)."""
+    if meta_get(con, "applist_done") != "1":
+        sys.exit("run `applist` first")
+    todo = [a for (a,) in con.execute(
+        "SELECT appid FROM steam_apps WHERE appid NOT IN (SELECT appid FROM store_info) ORDER BY appid")]
+    if args.limit:
+        todo = todo[:args.limit]
+    batches = [todo[i:i + ITEMS_PER_CALL] for i in range(0, len(todo), ITEMS_PER_CALL)]
+    failed = [0]
+
+    def write(rows):
+        if rows is None:
+            failed[0] += 1
+            return
+        with con:
+            con.executemany("INSERT OR REPLACE INTO store_info VALUES (?,?,?,?,?,?,?)", rows)
+
+    run_pool(fetch_info, batches, 2, "studio info (batches)", write)
+    left = con.execute("SELECT COUNT(*) FROM steam_apps WHERE appid NOT IN "
+                       "(SELECT appid FROM store_info)").fetchone()[0]
+    if left:
+        print(f"{left:,} games still have no studio info ({failed[0]} batches failed) - rerun `studio`")
+    else:
+        n = con.execute("SELECT COUNT(*) FROM store_info WHERE found=1 AND developers != '[]'").fetchone()[0]
+        print(f"studio info done: {n:,} games with a developer listed")
+
+
 # ---------------------------------------------------------------- counts
 COUNT_TARGETS = """
     SELECT a.appid FROM steam_apps a JOIN store_summary s ON s.appid = a.appid
@@ -837,6 +912,12 @@ def step_report(con, args):
             row = [grid.get((s, t), 0) for t in range(4)]
             print(f"  {s:<8}" + "".join(f"{v:>11,}" for v in row) + f"{sum(row):>9,}")
 
+    si = one("SELECT COUNT(*) FROM store_info")
+    if si:
+        print(f"\nSTUDIO INFO: {si:,}/{total:,} games looked up, "
+              f"{one("SELECT COUNT(*) FROM store_info WHERE found=1 AND developers != '[]'"):,} with a developer, "
+              f"{one("SELECT COUNT(*) FROM store_info WHERE franchises != '[]' AND franchises IS NOT NULL"):,} in a franchise")
+
     ns = one("SELECT COUNT(*) FROM sample")
     if ns:
         print(f"\nSAMPLE: {ns:,} games ({one('SELECT COUNT(*) FROM sample WHERE forced=1')} forced)")
@@ -851,7 +932,7 @@ def step_report(con, args):
 
 
 # ---------------------------------------------------------------- main
-STEPS = {"applist": step_applist, "summary": step_summary, "counts": step_counts, "details": step_details,
+STEPS = {"applist": step_applist, "summary": step_summary, "studio": step_studio, "counts": step_counts, "details": step_details,
          "sample": step_sample, "reviews": step_reviews, "tags": step_tags, "report": step_report}
 
 

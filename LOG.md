@@ -39,6 +39,7 @@ Report due **2026-12-14, 11:59 pm** (Canvas).
 |---|---|
 | Game list | `IStoreService/GetAppList` (games only; needs API key) |
 | Prefilter | `IStoreBrowseService/GetItems` with `include_reviews` (100 apps per request) |
+| Studio info (developers, publishers, franchises, release dates) | `IStoreBrowseService/GetItems` with `include_basic_info`, `include_release` |
 | English review counts + review text | `IUserReviewsService/GetAppReviews` |
 | Release date, type | store `api/appdetails` |
 | User tags | SteamSpy `appdetails` |
@@ -115,7 +116,20 @@ The two smallest tiers are partial by design (see Decisions: lookups stop once e
 3. **appdetails only where needed.** In each tier, candidates are put in a fixed random order (`sha256("6140:appid")`). The store page is looked up along that order until every stratum has 25 eligible games, or the tier runs out. Taking the first 25 eligible games per year in a random order is a uniform random sample of that cell. This took 2,268 lookups instead of ~30,000, at 1.6 s each under the store's rate limit. The hash order means retries never reshuffle other games.
 4. **Review slices.** A game with no more reviews than its cap gets one slice for the whole window. Otherwise the cap is split evenly across one slice per calendar year (from 2014 or the release year), plus a 90-day launch slice for games released in 2014 or later. All slices are clamped to the window. This avoids getting only the newest reviews from the newest-first API.
 5. **Big Walk** is always included and flagged `forced = 1`. Leave it out of anything that should reflect the random sample (per-year rankings, prevalence estimates); use it for the case study.
-6. **Failures** are logged and skipped so an unattended run keeps going; rerunning a step retries them. None were left.
+6. **Studio features from Steam's batch lookup.** Publisher size and developer experience need every game on Steam, not just the ~2k store pages we fetched. A probe (TF2, Portal 2, Hollow Knight, Hades, Stardew Valley) confirmed `GetItems` returns `developers` and `publishers` (name + stable studio ID), `franchises` (only when Steam has a franchise page: Portal 2, Hollow Knight and Hades do, Stardew Valley and TF2 don't) and release dates. The `studio` step stores these for all 205,711 games.
+7. **Short reviews.** Every review is kept with its word count; `text_ok` = 3+ words, and only those go into the theme model. The regression and rankings use every recommendation. Review length is kept as a feature.
+8. **Failures** are logged and skipped so an unattended run keeps going; rerunning a step retries them. None were left.
+
+### Review length (all 653,703 reviews)
+
+| Words | Share |
+|---|---:|
+| 0 (empty) | 0.3% |
+| under 3 (excluded from theme model) | 17.7% |
+| under 5 | 27.2% |
+| under 10 | 41.9% |
+
+Median 14 words; 90th percentile 118.
 
 ### Known limitations (for the report)
 
@@ -126,6 +140,8 @@ The two smallest tiers are partial by design (see Decisions: lookups stop once e
 - **Release year comes from the store page**, so re-releases with their own page count as their re-release year.
 - **Some per-year slices hold fewer reviews than their quota**, so some games end up below their cap.
 - **Counts reflect collection on 2026-12-10/11.**
+- **Franchise flag** only marks games Steam has grouped into a franchise; many sequels without a franchise page will read as non-franchise.
+- **Studio info is current store data**, so a game whose publisher changed shows the new publisher.
 - **Steam's "game" type includes some non-games** (e.g. SteamVR, Serious Sam Fusion). Worth a skim of the sample for others.
 
 ---
@@ -148,6 +164,7 @@ The two smallest tiers are partial by design (see Decisions: lookups stop once e
 
 - [ ] Back up `data/raw/cache.db` to the second drive
 - [ ] Install analysis packages in the GPU venv: `pip install sentence-transformers -r requirements.txt`
+- [ ] Run `python collect.py studio` (~30 min)
 - [ ] `clean.py`: filter empty/very short reviews; review-level table with game features joined; game-level table; write to `data/processed/`
 - [ ] `analyze.py`: embeddings, PCA, GMM with EM (K by BIC / held-out log-likelihood), k-means baseline, L2 logistic regression, Beta-Bernoulli rankings, Big Walk case study, figures
 - [ ] Hand-label 150-200 reviews to validate themes
@@ -167,3 +184,4 @@ The two smallest tiers are partial by design (see Decisions: lookups stop once e
 - **2026-12-11 ~00:45** Details, sample, reviews and tags done: 1,302 games, 653,703 reviews.
 - **00:32** GPU PyTorch working in `C:\venvs\steam-gpu` (RX 9070 XT).
 - **00:48** Checked the 5 games dropped for missing release dates; all correctly dropped.
+- **00:57** Probe: Steam's batch lookup returns developers, publishers, franchises and release dates. Added the `studio` step. Review length checked; `text_ok` set at 3+ words.
