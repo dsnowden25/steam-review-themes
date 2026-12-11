@@ -7,7 +7,7 @@ Report due **2026-12-14, 11:59 pm** (Canvas).
 
 | Step | State |
 |---|---|
-| Data collection (`collect.py`) | Done (2026-12-11, 00:45) |
+| Data collection (`collect.py`) | Done (studio info step pending) |
 | Cleaning (`clean.py`) | Not started |
 | Analysis (`analyze.py`) | Not started |
 | Report | Not started |
@@ -44,7 +44,7 @@ Report due **2026-12-14, 11:59 pm** (Canvas).
 | Release date, type | store `api/appdetails` |
 | User tags | SteamSpy `appdetails` |
 
-### Run (2026-12-10 18:22 to 2026-12-11 00:45)
+### Run
 
 | Step | Time | Result |
 |---|---|---|
@@ -139,7 +139,7 @@ Median 14 words; 90th percentile 118.
 - **2026 is a partial year**, and recent releases have had less time to collect reviews, so they may sit in lower tiers than they eventually will.
 - **Release year comes from the store page**, so re-releases with their own page count as their re-release year.
 - **Some per-year slices hold fewer reviews than their quota**, so some games end up below their cap.
-- **Counts reflect collection on 2026-12-10/11.**
+- **Counts are a snapshot** of Steam as of December 2026.
 - **Franchise flag** only marks games Steam has grouped into a franchise; many sequels without a franchise page will read as non-franchise.
 - **Studio info is current store data**, so a game whose publisher changed shows the new publisher.
 - **Steam's "game" type includes some non-games** (e.g. SteamVR, Serious Sam Fusion). Worth a skim of the sample for others.
@@ -173,15 +173,11 @@ Median 14 words; 90th percentile 118.
 
 ---
 
-## 4. Log
+## 4. Changes, in order
 
-- **2026-12-10 18:00** Probe of the new review API passed (date filter and fields confirmed).
-- **18:11** First full run. SteamSpy's bulk list stopped after ~2,300 apps; run stopped.
-- **18:20** Replaced the SteamSpy prefilter with Steam `GetItems`. Code pushed to GitHub (`fefe50f`).
-- **18:22** Full run restarted.
-- **18:58** Store summary done: 51,037 games pass the prefilter.
-- **22:31** Counts done (3 h 33 min): 30,023 eligible games.
-- **2026-12-11 ~00:45** Details, sample, reviews and tags done: 1,302 games, 653,703 reviews.
-- **00:32** GPU PyTorch working in `C:\venvs\steam-gpu` (RX 9070 XT).
-- **00:48** Checked the 5 games dropped for missing release dates; all correctly dropped.
-- **00:57** Probe: Steam's batch lookup returns developers, publishers, franchises and release dates. Added the `studio` step. Review length checked; `text_ok` set at 3+ words.
+- Probe of the new review API passed (date filter and fields confirmed).
+- First full run: SteamSpy's bulk list stopped after ~2,300 apps, so the SteamSpy prefilter was replaced with Steam `GetItems`.
+- Full collection run completed: 1,302 games, 653,703 reviews.
+- GPU PyTorch set up in `C:\venvs\steam-gpu` (RX 9070 XT confirmed).
+- Checked the 5 games dropped for missing release dates; all correctly dropped.
+- Probe confirmed Steam's batch lookup returns developers, publishers, franchises and release dates; added the `studio` step. Review length checked; `text_ok` set at 3+ words.

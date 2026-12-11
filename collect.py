@@ -20,6 +20,8 @@ Steps (run in order, or `all`):
                                 #   order until every release year has N games
     python collect.py sample    # N games per (release year, tier) + forced games
     python collect.py reviews   # review text for sampled games
+    python collect.py case      # every English review in the window for forced games (Big Walk),
+                                #   stored as slice 'case' - for the case-study timeline
     python collect.py tags      # SteamSpy user tags for sampled games (can run beside `reviews`)
     python collect.py report    # filter funnel + progress (safe any time, from a 2nd terminal)
     python collect.py all       # probe, then applist .. tags, then report
@@ -830,6 +832,41 @@ def step_reviews(con, args):
         print(f"{failed[0]:,} slices failed; rerun `reviews` to retry them")
 
 
+# ---------------------------------------------------------------- case study
+def step_case(con, args):
+    """Every English review in the window for the forced case-study games, so the timeline
+    around Big Walk's AI disclosure is complete. Stored with slice = 'case' (reviews already
+    collected keep their original slice); the main analysis leaves 'case' rows out."""
+    ids = forced_appids(con)
+    with con:
+        for a in ids:
+            con.execute("""INSERT OR IGNORE INTO review_progress
+                           (appid, slice, start_ts, end_ts, quota, cursor)
+                           VALUES (?, 'case', ?, ?, ?, '*')""", (a, START_TS, END_TS - 1, 10 ** 9))
+    items = con.execute("""SELECT appid, slice, start_ts, end_ts, quota, cursor, n
+                            FROM review_progress WHERE slice = 'case' AND done = 0""").fetchall()
+    if not items:
+        print("case-study reviews already complete")
+        return
+    print("pulling every review for the case-study games (a few minutes, no progress bar)...")
+
+    def write(res):
+        appid, label, rows, cursor = res
+        if rows is None:
+            print(f"  {appid}: failed - rerun `case`")
+            return
+        with con:
+            before = con.total_changes
+            con.executemany(f"INSERT OR IGNORE INTO reviews VALUES ({','.join('?' * 18)})", rows)
+            added = con.total_changes - before
+            con.execute("""UPDATE review_progress SET cursor=?, n=n+?, done=1
+                           WHERE appid=? AND slice=?""", (cursor, added, appid, label))
+        total = con.execute("SELECT COUNT(*) FROM reviews WHERE appid=?", (appid,)).fetchone()[0]
+        print(f"  {appid}: {len(rows):,} reviews fetched, {added:,} new, {total:,} total stored")
+
+    run_pool(fetch_slice, items, 1, "case study", write)
+
+
 # ---------------------------------------------------------------- tags
 def step_tags(con, args):
     rows = [a for (a,) in con.execute(
@@ -933,7 +970,7 @@ def step_report(con, args):
 
 # ---------------------------------------------------------------- main
 STEPS = {"applist": step_applist, "summary": step_summary, "studio": step_studio, "counts": step_counts, "details": step_details,
-         "sample": step_sample, "reviews": step_reviews, "tags": step_tags, "report": step_report}
+         "sample": step_sample, "reviews": step_reviews, "case": step_case, "tags": step_tags, "report": step_report}
 
 
 def main():
