@@ -5,6 +5,9 @@ Big Walk case study, and hand-label validation.
     python analyze.py run --k 15                # all analyses (about 2 min)
     python analyze.py run --k 15 --families     # same, on theme families (sums of theme
                                                 #   probabilities, from results/theme_families_*.csv)
+    python analyze.py run --k 15 --families --strict   # robustness: regression only, on reviews
+                                                #   with 1+ hour played, bought on Steam, not
+                                                #   gifted, and not mainly "Verdicts & style"
     python analyze.py validate-sample --k 15    # 200 random reviews to hand-label
     python analyze.py validate-score --k 15     # agreement after you fill in your labels
 
@@ -62,6 +65,7 @@ DATA = Path("data/processed")
 RES, FIG = Path("results"), Path("figures")
 PERIODS = [(2014, 2016), (2017, 2019), (2020, 2022), (2023, 2026)]
 DISCLOSURE = pd.Timestamp("2026-11-09", tz="UTC")       # House House FAQ update; reviews hit Nov 10-11
+STYLE_FAMILY = "Verdicts & style"
 AI_WORDS = re.compile(r"\b(ai|a\.i\.|llms?|chat ?gpt|claude|generative|gen ?ai|ai[- ]generated|slop)\b", re.I)
 
 CONT = ["playtime_log", "words_log", "author_reviews_log", "popularity_log", "price_log",
@@ -290,27 +294,30 @@ def regression(m, P, g, labels, tag, boot, out):
         for j in range(k):
             per.append({"period": f"{a}-{b_}", "theme": tnames[j], "coef": lr_p.coef_[0][j],
                         "ci_low": lo_p[j], "ci_high": hi_p[j], "n_reviews": len(rows)})
-    per = pd.DataFrame(per)
+    per = pd.DataFrame(per, columns=["period", "theme", "coef", "ci_low", "ci_high", "n_reviews"])
     per.to_csv(RES / f"coef_period_{tag}.csv", index=False)
     print(f"  per-period models ({time.time() - t0:.0f}s)")
 
     order = list(th["feature"])
-    periods = list(dict.fromkeys(per["period"]))
-    fig, ax = plt.subplots(figsize=(7.5, 0.9 + 0.38 * k))
-    for i, pname in enumerate(periods):
-        d = per[per.period == pname].set_index("theme").loc[order]
-        yy = np.arange(k) + (i - (len(periods) - 1) / 2) * 0.18
-        ax.errorbar(d["coef"], yy, xerr=[(d["coef"] - d["ci_low"]).clip(lower=0),
-                                         (d["ci_high"] - d["coef"]).clip(lower=0)],
-                    fmt="o", ms=3.5, lw=0.8, label=pname)
-    ax.axvline(0, color="black", lw=0.8)
-    ax.set_yticks(range(k), order, fontsize=8)
-    ax.set_xlabel("log-odds of a positive review vs. the average theme")
-    ax.set_title("Theme associations by review period", fontsize=10)
-    ax.legend(title="reviews written", fontsize=8)
-    fig.tight_layout()
-    fig.savefig(FIG / f"coef_period_{tag}.png", dpi=150)
-    plt.close(fig)
+    if per.empty:
+        periods = []
+    else:
+        periods = list(dict.fromkeys(per["period"]))
+        fig, ax = plt.subplots(figsize=(7.5, 0.9 + 0.38 * k))
+        for i, pname in enumerate(periods):
+            d = per[per.period == pname].set_index("theme").loc[order]
+            yy = np.arange(k) + (i - (len(periods) - 1) / 2) * 0.18
+            ax.errorbar(d["coef"], yy, xerr=[(d["coef"] - d["ci_low"]).clip(lower=0),
+                                             (d["ci_high"] - d["coef"]).clip(lower=0)],
+                        fmt="o", ms=3.5, lw=0.8, label=pname)
+        ax.axvline(0, color="black", lw=0.8)
+        ax.set_yticks(range(k), order, fontsize=8)
+        ax.set_xlabel("log-odds of a positive review vs. the average theme")
+        ax.set_title("Theme associations by review period", fontsize=10)
+        ax.legend(title="reviews written", fontsize=8)
+        fig.tight_layout()
+        fig.savefig(FIG / f"coef_period_{tag}.png", dpi=150)
+        plt.close(fig)
 
     out.append("## RQ3: themes and positive reviews\n")
     out.append(f"L2 logistic regression, C = {c_best} (3-fold CV grouped by game; "
@@ -327,11 +334,12 @@ def regression(m, P, g, labels, tag, boot, out):
     out.append("\n**Controls** (continuous ones standardized: coefficient per 1 SD):\n")
     out.append("| Feature | Coef | 95% CI |\n|---|---:|---|")
     out += [f"| {r.feature} | {r.coef:+.3f} | [{r.ci_low:+.3f}, {r.ci_high:+.3f}] |" for r in ctrl.itertuples()]
-    out.append("\n**By review period** (separate model per period, same features and C):\n")
-    wide = per.pivot(index="theme", columns="period", values="coef").loc[order[::-1]]
-    out.append("| Theme | " + " | ".join(wide.columns) + " |\n|---|" + "---:|" * len(wide.columns))
-    for t_, row in wide.iterrows():
-        out.append(f"| {t_} | " + " | ".join(f"{v:+.2f}" for v in row) + " |")
+    if not per.empty:
+        out.append("\n**By review period** (separate model per period, same features and C):\n")
+        wide = per.pivot(index="theme", columns="period", values="coef").loc[order[::-1]]
+        out.append("| Theme | " + " | ".join(wide.columns) + " |\n|---|" + "---:|" * len(wide.columns))
+        for t_, row in wide.iterrows():
+            out.append(f"| {t_} | " + " | ".join(f"{v:+.2f}" for v in row) + " |")
     out.append(f"\nFigures: `coef_{tag}.png`, `coef_period_{tag}.png`.\n")
 
 
@@ -513,11 +521,52 @@ def validate_score(args):
     print(f"confusion table: {RES / f'validation_confusion_{args.model}_k{args.k}.csv'}")
 
 
+# ---------------------------------------------------------------- strict robustness
+def strict_filter(m, P, labels, args, out):
+    num = lambda c: pd.to_numeric(m[c], errors="coerce")
+    n0 = len(m)
+    play = num("playtime_at_review_h") >= 1
+    bought = num("steam_purchase").fillna(0) == 1
+    gifted = num("received_for_free").fillna(0) == 1
+    if args.families:
+        style_idx = [i for i, n in labels.items() if n == STYLE_FAMILY]
+    else:
+        ff = RES / f"theme_families_{args.model}_k{args.k}.csv"
+        fam = pd.read_csv(ff, encoding="utf-8") if ff.exists() else pd.DataFrame(columns=["theme", "family"])
+        style_idx = [int(t) for t, f_ in zip(fam["theme"], fam["family"]) if f_ == STYLE_FAMILY]
+    style = pd.Series(np.isin(P.argmax(1), style_idx), index=m.index)
+    keep = play & bought & ~gifted & ~style
+    out.append("## Strict subset (robustness)\n")
+    out.append(f"Kept {int(keep.sum()):,} of {n0:,} reviews ({keep.mean():.0%}). Dropped (overlapping): "
+               f"under 1 hour played {int((~play).sum()):,}; not a Steam purchase {int((~bought).sum()):,}; "
+               f"received for free {int(gifted.sum()):,}; mainly {STYLE_FAMILY} {int(style.sum()):,}.\n")
+    k = keep.to_numpy()
+    return m[k].reset_index(drop=True), P[k]
+
+
+def compare_to_main(tag, out):
+    main_tag = tag.replace("_strict", "")
+    a, b = RES / f"coef_{main_tag}.csv", RES / f"coef_{tag}.csv"
+    if not a.exists():
+        out.append(f"(No `coef_{main_tag}.csv` to compare with - run without --strict first.)\n")
+        return
+    d = pd.read_csv(a).merge(pd.read_csv(b), on="feature", suffixes=("_main", "_strict"))
+    th = d[d["kind_main"] == "theme"]
+    rho = stats.spearmanr(th["coef_main"], th["coef_strict"]).correlation
+    same = int((np.sign(th["coef_main"]) == np.sign(th["coef_strict"])).sum())
+    out.append(f"**Compared with the main run:** theme coefficients rank correlation (Spearman) {rho:.2f}; "
+               f"same sign for {same} of {len(th)} themes.\n")
+    out.append("| Theme | Main | Strict |\n|---|---:|---:|")
+    out += [f"| {r.feature} | {r.coef_main:+.2f} | {r.coef_strict:+.2f} |"
+            for r in th.sort_values("coef_main", ascending=False).itertuples()]
+    print(f"  strict vs main: Spearman {rho:.2f}, same sign {same}/{len(th)}")
+
+
 # ---------------------------------------------------------------- main
 def run(args):
     RES.mkdir(exist_ok=True)
     FIG.mkdir(exist_ok=True)
-    tag = f"{args.model}_k{args.k}" + ("_families" if args.families else "")
+    tag = f"{args.model}_k{args.k}" + ("_families" if args.families else "") + ("_strict" if args.strict else "")
     r, rt, P, g, labels = load(args.model, args.k, args.families)
     main = rt["in_sample"].to_numpy()
     m, Pm = rt[main].reset_index(drop=True), P[main]
@@ -525,6 +574,16 @@ def run(args):
            f"Main-sample reviews with text: {len(m):,} from {m['appid'].nunique():,} games; "
            f"{m['voted_up'].mean():.1%} positive.\n"]
     t0 = time.time()
+    if args.strict:
+        m, Pm = strict_filter(m, Pm, labels, args, out)
+        print(f"strict subset: {len(m):,} reviews")
+        print("RQ3 regression...")
+        regression(m, Pm, g, labels, tag, args.boot, out)
+        compare_to_main(tag, out)
+        f = RES / f"analysis_{tag}.md"
+        f.write_text("\n".join(out), encoding="utf-8")
+        print(f"\ndone in {time.time() - t0:.0f}s - summary in {f}")
+        return
     print("RQ2 prevalence...")
     prevalence(m, Pm, g, labels, tag, out)
     print("RQ3 regression...")
@@ -545,6 +604,7 @@ def main():
     ap.add_argument("--k", type=int, required=True)
     ap.add_argument("--boot", type=int, default=30)
     ap.add_argument("--families", action="store_true")
+    ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
     {"run": run, "validate-sample": validate_sample, "validate-score": validate_score}[args.step](args)
 
