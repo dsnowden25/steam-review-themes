@@ -11,7 +11,7 @@ Report due **2026-12-14, 11:59 pm** (Canvas).
 | Cleaning (`clean.py`) | Done |
 | Embeddings (`embed.py`) | Done (mpnet main, MiniLM robustness) |
 | Themes (`themes.py`) | Done: K = 20, labeled, grouped into 8 families |
-| Analysis (`analyze.py`) | Done on 20 themes; families run next |
+| Analysis (`analyze.py`) | Done: 20 themes, 8 families (main), strict robustness |
 | Validation | Done: 100 hand labels + LLM second annotator |
 | Report | Not started |
 
@@ -334,6 +334,20 @@ Themes add a lot over game/review features (AUC 0.72 to 0.83); the neural net ad
 - No dedicated "AI" theme: the pooled model learned themes from 533k reviews where AI talk is rare, so AI complaints landed in mechanics/grind (+5.5 points) and multiplayer/servers/devs (+2.1); gameplay themes stayed roughly flat. The shift is detectable, but a pooled model cannot create a new theme for a rare topic.
 - **Second, separate event:** 503 negative reviews on 2026-12-11, after a House House co-founder's acceptance speech at The Game Awards (Dec 10) called for an Xbox boycott (reported by Game Informer, Kotaku). Sampled reviews cite politics and the speech, not AI; AI mentions stay around 9%. Both events are reactions to the developer rather than the game.
 
+### Robustness: strict subset (`--strict`)
+
+Regression refit on reviews with 1+ hour played at review time, bought on Steam, not received for free, and not mainly "Verdicts & style": 315,039 of 533,602 reviews (59%). Dropped (overlapping): under 1 hour 46,796; not a Steam purchase 82,457; free copy 14,081; mainly style 122,247.
+
+| | Families | 20 themes |
+|---|---|---|
+| Rank correlation of theme coefficients, strict vs main (Spearman) | **1.00** | 0.70 |
+| Same sign | **8 of 8** | 16 of 20 |
+| Held-out AUC, themes + controls (strict) | 0.775 | 0.828 |
+
+The family results are fully robust. With 20 themes, every flip is a style theme (generic praise, superlative, lukewarm, hyperbole, short reactions) or racing/VR. That is expected: removing reviews dominated by style themes leaves those themes with almost no variation, so their coefficients shrink to ~0. Content-theme coefficients keep their signs and order (technical problems -2.45 to -2.19; servers/devs -1.98 to -1.83; grind -1.53 to -1.34; long critique -1.53 to -1.25; price -0.91 to -0.66). The 8 families predict less well than the 20 themes (AUC 0.775 vs 0.828 on the strict subset): interpretability costs some predictive power.
+
+**Families over time (strict):** Social +0.98 (2014-16, CI [0.77, 1.22]) to +1.99 (2023-26, [1.82, 2.13]), so playing with friends has become a much stronger sign of a positive review. Gameplay flips from +0.19 ([0.02, 0.29]) to -0.35 ([-0.43, -0.31]), so gameplay talk has turned from mildly positive to negative. Problems stays strongly negative (-1.68 to -1.77). Value stays negative (-0.41 to -0.44).
+
 ---
 
 ## 3b. Environment
@@ -357,8 +371,9 @@ Themes add a lot over game/review features (AUC 0.72 to 0.83); the neural net ad
 - [x] `themes.py sweep` (both models) and `fit --k 20` (both models); themes labeled
 - [x] `analyze.py run --k 20`
 - [x] Validation: 100 hand labels, LLM second annotator, `validate-score`
-- [ ] `analyze.py run --k 20 --families` (main analysis)
-- [ ] Cross-model agreement (mpnet vs MiniLM themes, ARI / NMI)
+- [x] `analyze.py run --k 20 --families` (main analysis)
+- [x] Cross-model agreement: mpnet vs MiniLM themes ARI 0.173, NMI 0.345 (similar to GMM vs k-means, NMI 0.368)
+- [x] Strict robustness check (families: Spearman 1.00, 8/8 signs)
 - [ ] Report
 - [ ] Update README (endpoints, run steps)
 - [ ] Optional: flag reviews in off-topic periods
@@ -384,3 +399,4 @@ Themes add a lot over game/review features (AUC 0.72 to 0.83); the neural net ad
 - K sweep: BIC minimum at K = 20 for both models. Themes fit, labeled; they split into content and style themes.
 - Analysis on 20 themes; Dec 11 Big Walk spike traced to The Game Awards speech.
 - Validation: 100 hand labels (24% agreement, kappa 0.20), Claude as second annotator (author vs Claude kappa 0.42). Decision: main analysis on 8 theme families.
+- Families analysis run. Cross-model agreement ARI 0.173 / NMI 0.345. Strict robustness check: family coefficients unchanged in order and sign.
