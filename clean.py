@@ -6,7 +6,8 @@ clean.py - turn data/raw/cache.db into model-ready tables in data/processed/.
 Outputs (parquet):
     reviews.parquet  one row per review of a sampled game: cleaned text, word count,
                      text_ok flag, review-level features, and the game's stratum/tier.
-                     in_sample = False marks extra case-study reviews (slice 'case');
+                     in_sample = False marks extra case-study reviews (slices 'case' and
+                     'case_post', the latter after the study window);
                      leave those out of everything except the Big Walk case study
     games.parquet    one row per sampled game: store features, studio features,
                      SteamSpy tags, review counts
@@ -192,7 +193,9 @@ def add_studio(con, g):
 def build_reviews(con, g):
     r = pd.read_sql("""SELECT r.* FROM reviews r JOIN sample s USING (appid)""", con)
     n_raw = len(r)
-    r = r[(r["timestamp_created"] >= START_TS) & (r["timestamp_created"] < END_TS)].copy()
+    case = r["slice"].isin(["case", "case_post"])
+    in_window = (r["timestamp_created"] >= START_TS) & (r["timestamp_created"] < END_TS)
+    r = r[case | in_window].copy()                  # case-study rows may run past the window
 
     text = r.pop("review").fillna("")
     text = text.str.replace(BBCODE, " ", regex=True).str.replace(URL, " ", regex=True)
@@ -204,7 +207,7 @@ def build_reviews(con, g):
     r["alpha_ratio"] = text.str.count(r"[A-Za-z]") / nonspace
     r["is_template"] = text.str.contains(TEMPLATE)
     r["text_ok"] = (r["n_words"] >= MIN_WORDS) & (r["alpha_ratio"] >= MIN_ALPHA)
-    r["in_sample"] = r["slice"] != "case"
+    r["in_sample"] = ~r["slice"].isin(["case", "case_post"])
 
     r["created_year"] = pd.to_datetime(r["timestamp_created"], unit="s", utc=True).dt.year
     r["playtime_at_review_h"] = r["playtime_at_review"] / 60
@@ -309,7 +312,8 @@ def main():
               f"{int(bw.n_reviews)} in sample")
         allbw = pd.concat([r[r.appid == bw.appid], case[case.appid == bw.appid]])
         if len(case):
-            print(f"  Big Walk case-study reviews stored: {len(allbw):,}")
+            post = (allbw["timestamp_created"] >= END_TS).sum()
+            print(f"  Big Walk case-study reviews stored: {len(allbw):,} ({post:,} after the study window)")
 
     print("\nCELLS (estimated pool / sampled)")
     piv = cells.pivot(index="stratum", columns="tier_label", values="pool_est").reindex(STRATA)[TIER_LABELS]
